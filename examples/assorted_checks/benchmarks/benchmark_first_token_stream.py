@@ -31,7 +31,7 @@ def measure_first_token(text: str, output_dir: str, tokens: int, run_number: int
                 "model": "kokoro",
                 "input": text,
                 "voice": "af",
-                "response_format": "wav",
+                "response_format": "pcm",
                 "stream": True
             },
             stream=True,
@@ -53,33 +53,19 @@ def measure_first_token(text: str, output_dir: str, tokens: int, run_number: int
                     results["time_to_first_chunk"] = first_chunk_time - start_time
                 chunks.append(chunk)
         
-        # Extract WAV header and data separately
-        # First chunk has header + data, subsequent chunks are raw PCM
+        # Concatenate all PCM chunks
         if not chunks:
             raise ValueError("No audio chunks received")
             
-        first_chunk = chunks[0]
-        remaining_chunks = chunks[1:]
+        all_audio_data = b''.join(chunks)
         
-        # Find end of WAV header (44 bytes for standard WAV)
-        header = first_chunk[:44]
-        first_data = first_chunk[44:]
-        
-        # Concatenate all PCM data
-        all_data = first_data + b''.join(remaining_chunks)
-        
-        # Update WAV header with total data size
-        import struct
-        data_size = len(all_data)
-        # Update data size field (bytes 4-7)
-        header = header[:4] + struct.pack('<I', data_size + 36) + header[8:]
-        # Update subchunk2 size field (bytes 40-43)
-        header = header[:40] + struct.pack('<I', data_size) + header[44:]
-        
-        # Write complete WAV file
-        complete_audio = header + all_data
-        with open(audio_path, 'wb') as f:
-            f.write(complete_audio)
+        # Write as WAV file
+        import wave
+        with wave.open(audio_path, 'wb') as wav_file:
+            wav_file.setnchannels(1)  # Mono
+            wav_file.setsampwidth(2)  # 2 bytes per sample (16-bit)
+            wav_file.setframerate(24000)  # Known sample rate for Kokoro
+            wav_file.writeframes(all_audio_data)
         
         # Calculate audio length using scipy
         import scipy.io.wavfile as wavfile
@@ -89,7 +75,7 @@ def measure_first_token(text: str, output_dir: str, tokens: int, run_number: int
         results["total_time"] = time.time() - start_time
         
         # Print debug info
-        print(f"Complete audio size: {len(complete_audio)} bytes")
+        print(f"Complete audio size: {len(all_audio_data)} bytes")
         print(f"Number of chunks received: {len(chunks)}")
         print(f"Audio length: {results['audio_length']:.3f}s")
         
@@ -114,7 +100,7 @@ def main():
         text = f.read()
 
     # Test specific token counts
-    token_sizes = [50, 100, 200, 500]
+    token_sizes = [50, 100, 200, 500, 1000, 2000, 5000, 10000]
     all_results = []
     
     for tokens in token_sizes:
@@ -124,7 +110,7 @@ def main():
         print(f"Text preview: {test_text[:50]}...")
         
         # Run test 3 times for each size to get average
-        for i in range(3):
+        for i in range(5):
             print(f"Run {i+1}/3...")
             result = measure_first_token(test_text, output_dir, tokens, i + 1)
             result["target_tokens"] = tokens
@@ -194,7 +180,7 @@ def main():
     
     plot_timeline(
         df,
-        os.path.join(output_plots_dir, "first_token_timeline_stream.png")
+        os.path.join(output_plots_dir, "first_token_timeline_stream.png", suffix="(Streaming)")
     )
     
     print("\nResults and plots saved to:")
